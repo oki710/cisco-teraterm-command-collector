@@ -1,8 +1,8 @@
 # Cisco IOS／IOS XE コマンド取得マクロ
 
-**v0.3.0 — Tera Term 5.x向けのCisco IOS／IOS XEコマンド収集マクロです。複数ホスト・複数コマンド、コマンド別保存、TFTP redirect、接続なしの事前確認、DPAPIで保護した資格情報、3段階認証フォールバックに対応します。Windows上のTera Term・実機での結合動作は未検証です。**
+**v0.3.0 — Tera Term 5.x向けのCisco IOS／IOS XEコマンド収集マクロです。複数ホスト・複数コマンド、コマンド別保存、TFTP redirect、接続なしの事前確認、DPAPIで保護した資格情報、SSH認証フォールバックと実行ごとの明示選択によるTelnetに対応します。Windows上のTera Term・実機での結合動作は未検証です。**
 
-複数ホストに順番に接続し、複数の `show` コマンドを実行します。資格情報は事前にWindows DPAPIで暗号化保存し、各ホストで **TACACS SSH → 共通SSH → 共通Telnet** の順に試します。全方式で認証または特権EXEC到達に失敗した場合は `<host>_NG.txt` を残します。対象機器の永続設定を変更する処理はありません。セッション内の `terminal` 設定、共通SSH・Telnetで必要な場合の `enable`、TFTPモードの `redirect` を実行します。
+複数ホストに順番に接続し、複数の `show` コマンドを実行します。資格情報は事前にWindows DPAPIで暗号化保存し、各ホストで **TACACS SSH → 共通SSH** の順に試します。Telnetは登録済みでも既定で無効、実行ごとに承認された管理網での利用を選択した場合だけ最終手段として試します。全方式で認証または特権EXEC到達に失敗した場合は `<host>_NG.txt` を残します。対象機器の永続設定を変更する処理はありません。セッション内の `terminal` 設定、共通SSH・Telnetで必要な場合の `enable`、TFTPモードの `redirect` を実行します。
 
 ## 最初に使う手順
 
@@ -11,8 +11,8 @@
 3. `hosts.example.txt` をコピーして `hosts.txt` とし、対象を **まず1台** だけ記入します。
 4. `commands.example.txt` をコピーして `commands.txt` とし、最初は `show clock` と `show version` の2個にします。
 5. `start-collector.cmd` を起動します。Tera Termが標準パスにない場合は、環境変数 `TT_MACRO` または `TERATERM_MACRO_EXE` に `ttpmacro.exe` の絶対パスを設定します。
-6. ホスト一覧、コマンド一覧、保存方式、制限時間を選びます。最初は「事前確認のみ」を選び、`collection_plan.tsv` で件数・フォルダ・命名を確認します。
-7. 実際に取得するときは再起動し、「収集を実行」を選びます。TACACS失敗停止上限（1～3回）を指定し、開始確認後に実行します。
+6. ホスト一覧、コマンド一覧、保存方式、制限時間を選びます。既定の「事前確認のみ」を選び、`collection_plan.tsv` で件数・フォルダ・命名を確認します。
+7. 実際に取得するときは再起動し、「収集を実行」を選びます。TACACS失敗停止上限（1～3回）を指定します。登録済みTelnetを使うか選択します（既定はSSHのみ）。開始確認後に実行します。
 8. 終了後、`summary.tsv`、取得本文、`hosts_need_review.txt`、必要に応じて `<host>_NG.txt` を確認します。
 
 通常は `collector.ttl` を直接起動せず、`start-collector.cmd` → `start-collector.ps1` 経由で起動します。ランチャーがDPAPI保護された資格情報を復号し、当該プロセスの環境変数だけへ渡します。接続済みTera Termの「コントロール→マクロ」からは起動しません。
@@ -111,8 +111,8 @@ show interfaces status
 
 1. TACACS用アカウントでSSH2接続。
 2. 認証または特権EXEC到達に失敗した場合、共通アカウントでSSH2接続。
-3. それでも失敗した場合、共通アカウントでTelnet接続。
-4. 全方式で失敗した場合、取得コマンドを送らず `<host>_NG.txt` を作成。
+3. それでも失敗し、今回の明示選択で許可されている場合のみ共通アカウントでTelnet接続。
+4. 有効かつ今回許可された全方式で失敗した場合、取得コマンドを送らず `<host>_NG.txt` を作成。
 
 ここでいう「TACACS用」「共通SSH」は**試す資格情報の区別**です。機器側のAAA認証方式をマクロから強制的に切り替える機能ではありません。実際の認証先は既存の機器設定に従います。
 
@@ -120,7 +120,7 @@ TACACS SSHはログイン直後に `#` へ到達する構成を前提としま�
 
 共通SSH・共通Telnetは、初期 `>` の場合に方式ごとのenableパスワードを1回使用して `#` を確認します。ログインできても `#` へ到達できない方式は取得成功とみなしません。
 
-Telnetはユーザー名・パスワード形式を基本とし、パスワード先行のVTYにも互換動作を残しています。**Telnetは通信経路上で資格情報を暗号化しないため、最終フォールバックとしてのみ利用し、ネットワークの運用方針に従ってください。**
+Telnetはユーザー名・パスワード形式を基本とし、パスワード先行のVTYにも互換動作を残しています。**Telnetは通信経路上で資格情報を暗号化しないため、既定無効・今回の明示選択がある場合だけ最終フォールバックとして利用し、ネットワークの運用方針に従ってください。**
 
 同じユーザー名（大文字小文字を区別しない）・同じパスワードのSSH情報がTACACS用と共通SSHへ重複登録されている場合は、共通SSH側の重複試行を省きます。同じユーザー名に異なるパスワードを設定した場合は、同一アカウントへの二重試行によるロックを避けるため接続前に停止します。
 
@@ -159,7 +159,7 @@ Telnetはユーザー名・パスワード形式を基本とし、パスワー�
 
 ユーザー名、ログインパスワード、enableパスワードはPowerShellの `ConvertFrom-SecureString` をキー指定なしで使用し、Windows DPAPIにより現在のWindowsユーザーに紐づけて暗号化します。暗号化キーをリポジトリや同一ディレクトリへ別保存する方式は使用しません。
 
-`start-collector.ps1` は実行時だけ復号し、必要な値を子プロセスへプロセススコープの環境変数で渡します。TTLは `getenv` で受け取り、ログ・summary・NGファイルへユーザー名やパスワードを書きません。終了処理ではランチャーの環境変数とTTL側の資格情報変数を可能な範囲でクリアします。
+`start-collector.ps1` は実行時だけ復号し、必要な値を子プロセスへプロセススコープの環境変数で渡します。TTLは `getenv` で受け取り、取得用端末を起動する前にMACROの資格情報環境変数を空文字で上書きします。ローカル変数は認証に使い、ログ・summary・NGファイルへユーザー名やパスワードを書きません。この変更はランチャーや過去のメモリコピーの消去を意味しません。DPAPI資格情報は従来のランチャーでは事前確認の前にも復号されますが、事前確認のTTLは資格情報を読み込まず接続しません。終了処理ではランチャーの環境変数とTTL側の資格情報変数を可能な範囲でクリアします。
 
 専用INIでは自動ログ、履歴記録、TTSSHログ、ttyrec自動録画、ローカルエコー、セッション複製、パスワード再利用用保持を無効にしています。認証中は取得ログを開きません。
 
@@ -228,7 +228,7 @@ TelnetとTFTPには通信内容の暗号化がありません。利用するネ�
 | `SSH_NOT_CONNECTED`／`SSH_EXEC_TIMEOUT` | SSH接続またはEXEC到達を確認できなかった。必ずしもパスワード誤りではない |
 | `TELNET_USERNAME_REJECTED`／`TELNET_AUTH_REJECTED` | Telnetのユーザー名・パスワード認証が完了しなかった |
 | `TACACS_NOT_PRIVILEGED` | TACACSでログインしたが初期 `>`。enableを送らず共通SSHへフォールバック |
-| `AUTH_ALL_FAILED` | TACACS SSH、共通SSH、共通Telnetの全方式が利用できず、`<host>_NG.txt` を作成 |
+| `AUTH_ALL_FAILED` | 今回許可された認証方式のすべてが利用できず、`<host>_NG.txt` を作成 |
 | `ENABLE_*`／`UNEXPECTED_ENABLE_PROMPT` | enable要求・失敗・特権未到達・プロンプト相違。ログイン失敗とは別 |
 | `ECHO_NOT_CONFIRMED_TIMEOUT` | 通常のコマンドechoを確認できない。端末表示やAAA、通信を確認 |
 | `COMMAND_TIMEOUT`／`DISCONNECTED_INCOMPLETE` | 部分ログを保持し、その接続へ後続コマンドを送らない |
@@ -289,6 +289,8 @@ TelnetとTFTPには通信内容の暗号化がありません。利用するネ�
 - `tests/`：再現用のオフライン検証コード。マクロ実行には不要
 
 ## 参照した公式資料
+
+追加： [Tera Term MACRO — setenv](https://teratermproject.github.io/manual/5/en/macro/command/setenv.html)（MACRO自身の環境にのみ作用）。
 
 1. [TTSSH command line — Notes on Specifying a Password](https://teratermproject.github.io/manual/5/en/commandline/ttssh.html)
 2. [All items of Tera Term setup file](https://teratermproject.github.io/manual/5/en/setup/teraterm-ini.html)

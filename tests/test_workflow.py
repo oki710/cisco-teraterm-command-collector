@@ -35,6 +35,8 @@ class Workflow(Model):
             b'TT_COMMON_TELNET_ENABLE': b'FAKE_COMMON_TELNET_ENABLE',
         }
         self.tacacs_limit = b'3'
+        self.telnet_selection = 0
+        self.env_cleared = set()
         self.messages = []
         self.tick = 0
         self.exit_code = None
@@ -59,6 +61,7 @@ class Workflow(Model):
             label = ts[1].value
             if label in ('try_ssh', 'try_telnet'):
                 assert not self.preview, 'authentication attempted in preview'
+                assert not any(self.fake_env.values()), 'credential environment survived into terminal launch'
                 self.auth_attempts += 1
                 method = self.v.get('auth_method', b'')
                 ok = self.v['host'] not in self.auth_fail and (self.v['host'], method) not in self.method_fail
@@ -96,6 +99,11 @@ class Workflow(Model):
             name, j = self.expr(ts, 1, line)
             ref, j = self.reference(ts, j, line)
             self.put(ref, self.fake_env.get(name, b''))
+            return
+        if h == 'setenv':
+            aa = [v for _, v in self.arguments(ts, 1, line)]
+            self.fake_env[aa[0]] = aa[1]
+            self.env_cleared.add(aa[0])
             return
         if h == 'getdir':
             self.v[ts[1].value] = b'C:\\Collector'
@@ -172,6 +180,9 @@ class Workflow(Model):
             elif h == 'listbox':
                 if message.startswith('保存方式'.encode()):
                     self.v['result'] = self.mode
+                elif message.startswith('Telnet'.encode()):
+                    assert aa[-1] == 0, 'Telnet selection must default off'
+                    self.v['result'] = self.telnet_selection
                 elif message.startswith('統合'.encode()):
                     self.v['result'] = self.grouping
                 else:
@@ -255,7 +266,8 @@ def main():
     assert len(commands)==4
     assert commands[1][7]==b'show interfaces Gi0/1'
     assert all(r[8] and int(r[9])>=0 and r[10] for r in commands)
-    assert all(all(secret not in data for secret in m.fake_env.values()) for data in m.files.values())
+    assert all(b'FAKE_' not in data for data in m.files.values())
+    assert len(m.env_cleared)==8 and not any(m.fake_env.values())
     passed.append('local_success_full_command_elapsed_and_no_credentials_in_reports')
 
     m=Workflow(macro,preview=False)
@@ -282,12 +294,30 @@ def main():
     assert any(r[1]==b'SW01' and r[2]==b'COMMON_SSH' and r[5]==b'READY' for r in rows)
     passed.append('tacacs_failure_falls_back_to_common_ssh')
 
-    m=Workflow(macro,preview=False);m.auth_fail={b'SW01'};m.tacacs_limit=b'1'
+    m=Workflow(macro,preview=False);m.auth_fail={b'SW01'};m.tacacs_limit=b'1';m.telnet_selection=1
     m.execute()
     assert m.exit_code==1 and m.auth_attempts==3 and not m.command_calls
     assert m.content('hosts_need_review.txt').splitlines()==[b'SW01',b'SW02']
     assert b'result=NG' in m.content('SW01_NG.txt')
     passed.append('lockout_cap_finishes_current_host_fallback_then_stops')
+    m=Workflow(macro,preview=False);m.auth_fail={b'SW01'};m.tacacs_limit=b'1'
+    m.execute()
+    assert m.exit_code==1 and m.auth_attempts==2 and not m.command_calls
+    assert b'COMMON_TELNET' not in m.content('summary.tsv')
+    passed.append('default_ssh_only_never_attempts_telnet_even_if_registered')
+
+    m=Workflow(macro,preview=False);m.telnet_selection=-1
+    m.execute()
+    assert m.exit_code==1 and m.auth_attempts==0 and not m.command_calls
+    passed.append('cancel_telnet_policy_never_connects')
+
+    m=Workflow(macro,preview=False)
+    for name in m.fake_env:
+        if b'TELNET' not in name:
+            m.fake_env[name]=b''
+    m.execute()
+    assert m.exit_code==2 and m.auth_attempts==0 and not m.command_calls
+    passed.append('telnet_only_credentials_default_off_stops_before_connection')
 
     m=Workflow(macro,preview=False);m.existing_log=True;m.execute()
     assert len(m.command_calls)==2 and m.exit_code==1

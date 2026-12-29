@@ -139,7 +139,7 @@ ARITY={
     'uptime':(1,1),'mpause':(1,1),'pause':(1,1),
     'passwordbox':(2,3),'inputbox':(2,4),'messagebox':(2,3),
     'yesnobox':(2,3),'listbox':(3,6),'statusbox':(2,2),'closesbox':(0,0),
-    'getenv':(2,2),'gettime':(1,3),'getdate':(1,3),'getttdir':(1,1),
+    'getenv':(2,2),'setenv':(2,2),'gettime':(1,3),'getdate':(1,3),'getttdir':(1,1),
     'random':(2,2),'setexitcode':(1,1),'regexoption':(1,999),
 }
 

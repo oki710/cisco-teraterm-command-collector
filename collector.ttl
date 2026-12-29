@@ -27,6 +27,7 @@ strdim hosts 1000
 strdim host_folders 1000
 intdim host_state 1000
 strdim run_choices 2
+strdim telnet_choices 2
 strdim commands 256
 strdim slugs 256
 strdim ssh_user 2
@@ -57,6 +58,7 @@ command_issue_count = 0
 tftp_unverified_count = 0
 host_skip_count = 0
 tacacs_failures = 0
+telnet_allowed = 0
 ssh_user[0] = ''
 ssh_user[1] = ''
 ssh_pass[0] = ''
@@ -166,7 +168,7 @@ if command_seconds > 7200 goto bad_timeout
 
 run_choices[0] = '1. 収集を実行'
 run_choices[1] = '2. 事前確認のみ：接続・認証せず保存計画を作成'
-listbox '実行方法を選択してください。' title run_choices 0
+listbox '実行方法を選択してください。' title run_choices 1
 if result < 0 goto cleanup
 dry_run = result
 
@@ -251,6 +253,32 @@ getenv 'TT_COMMON_SSH_ENABLE' enable_pass[0]
 getenv 'TT_COMMON_TELNET_USER' telnet_user
 getenv 'TT_COMMON_TELNET_PASS' telnet_pass
 getenv 'TT_COMMON_TELNET_ENABLE' enable_pass[1]
+; Keep values in MACRO variables only. Overwrite inherited environment before
+; starting a child Tera Term. This does not erase process memory or the launcher.
+setenv 'TT_TACACS_USER' ''
+setenv 'TT_TACACS_PASS' ''
+setenv 'TT_COMMON_SSH_USER' ''
+setenv 'TT_COMMON_SSH_PASS' ''
+setenv 'TT_COMMON_SSH_ENABLE' ''
+setenv 'TT_COMMON_TELNET_USER' ''
+setenv 'TT_COMMON_TELNET_PASS' ''
+setenv 'TT_COMMON_TELNET_ENABLE' ''
+
+; Stored Telnet credentials are not consent to transmit plaintext this run.
+strlen telnet_user
+if result > 0 then
+    telnet_choices[0] = 'SSHのみ（既定・Telnet無効）'
+    telnet_choices[1] = '許可済み管理網でのみTelnetを最終手段として使用'
+    listbox 'Telnetは資格情報も本文も平文です。この実行で許可された管理網に限り、明示的に使用を選んでください。' title telnet_choices 0
+    if result < 0 goto cleanup
+    if result = 1 then
+        telnet_allowed = 1
+    else
+        telnet_user = ''
+        telnet_pass = ''
+        enable_pass[1] = ''
+    endif
+endif
 
 ; Reject incomplete credential sets before any device connection.
 strlen ssh_user[0]
@@ -347,7 +375,7 @@ method_count = method_count + result
 strlen telnet_user
 method_count = method_count + result
 if method_count = 0 then
-    fatal_note = '認証情報がありません。setup-credentials.ps1 を実行してから start-collector.cmd で起動してください。'
+    fatal_note = '利用可能な認証情報がありません。SSHの登録または許可された実行でTelnetの明示選択を確認してください。'
     goto fatal
 endif
 
@@ -357,7 +385,7 @@ if credential_pair_ok = 0 then
     goto fatal
 endif
 
-sprintf2 notice '%d ホスト × %d コマンドを順番に取得します。保存方式=%d、制限=%d秒/コマンド。TACACS失敗停止=%d回（全体通算）。SSHエラーは手動OKが必要な場合があります。開始しますか？' host_count command_count output_mode command_seconds tacacs_failure_limit
+sprintf2 notice '%d ホスト × %d コマンドを順番に取得します。保存方式=%d、制限=%d秒/コマンド。TACACS失敗停止=%d回（全体通算）、Telnet許可=%d（0無効/1許可）。SSHエラーは手動OKが必要な場合があります。開始しますか？' host_count command_count output_mode command_seconds tacacs_failure_limit telnet_allowed
 yesnobox notice title
 if result = 0 goto cleanup
 collection_started = 1
@@ -402,6 +430,9 @@ for host_index 0 host_count-1
             endif
             call try_ssh
         else
+            if telnet_allowed = 0 then
+                continue
+            endif
             strlen telnet_user
             if result = 0 then
                 continue
@@ -1198,7 +1229,7 @@ strmatch learned_prompt '>$'
 if result > 0 then
     if auth_index = 0 then
         ; Authentication succeeded, but the promised TACACS privilege is absent.
-        ; Do not send enable, retry a password, or fall back to another account.
+        ; Do not send enable or retry this password; caller may try distinct accounts.
         privilege_status = 'TACACS_NOT_PRIVILEGED'
         return
     endif
